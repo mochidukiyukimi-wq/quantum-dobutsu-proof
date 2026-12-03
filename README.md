@@ -11,6 +11,15 @@ Exact computer proof that the initial position of Quantum Dobutsu Shogi (3×4 bo
   - Checked transitions: `49,968,607`
   - Cycles: `0`
 
+## Rules
+
+This proof assumes the following 3×4 Quantum Dobutsu Shogi ruleset (applying [Quantum Shogi detailed rules (2025-10-31)](https://na2hiro.hatenablog.com/entry/2025/10/31/%E9%87%8F%E5%AD%90%E5%B0%86%E6%A3%8B%E3%81%AE%E3%83%AB%E3%83%BC%E3%83%AB%E8%A9%B3%E8%A7%A3) to the 3×4 board):
+
+- **Pieces & superposition**: Each side starts with 4 pieces whose roles are a bijection onto `{lion, giraffe, elephant, chick}` within their original side. Captured pieces change owner but retain their original side's bijection constraint.
+- **Movement & promotion**: Standard Dobutsu Shogi steps (lion: 8 neighbors; giraffe: 4 orthogonal; elephant: 4 diagonal; chick: 1 forward; hen: 6 directions excluding rear diagonals). A piece may promote to a hen on moves entering or leaving the opponent's farthest rank (collapsing it to a chick); moving unpromoted into or dropping onto the farthest rank eliminates the chick candidate. Drops cannot promote. Two-chicks-on-same-file is allowed.
+- **Capture resolution**: Move legality and constraint propagation for the moving piece are applied **before** resolving the capture. If the captured piece is collapsed to a lion after that update, the mover wins immediately; otherwise the lion candidate is removed from the captured piece and it enters the mover's hand (unpromoted).
+- **Victory & draw**: **No try rule** (only capturing a certain lion wins). No ply limit. A game is drawn immediately upon the **second occurrence** of an identical position (board, hands, owners, promotions, per-origin candidate masks, and side to move; mirror reflections are not treated as repetitions) or when the side to move has no legal moves.
+
 ## Proof Architecture
 
 1. **Compact board & exact quantum rules** ([board.hpp](include/quantum_dobutsu/board.hpp), [board.cpp](src/board.cpp))
