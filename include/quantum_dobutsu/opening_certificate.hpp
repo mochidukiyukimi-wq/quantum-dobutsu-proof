@@ -67,17 +67,18 @@ public:
             independent_rules_->compare(position);
         }
 
-        const int signed_plies = resolved_table_.eligible(position)
-                                     ? resolved_table_.signed_plies_to_capture(position)
-                                     : pair_tables_.lookup_signed_plies(position);
-        if (signed_plies != PairOracle::kUnresolved) {
-            const bool is_favorable = signed_plies == 0
+        const std::optional<int> signed_plies =
+            resolved_table_.eligible(position)
+                ? std::optional<int>{resolved_table_.signed_plies_to_capture(position)}
+                : pair_tables_.lookup_signed_plies(position);
+        if (signed_plies.has_value()) {
+            const bool is_favorable = *signed_plies == 0
                                           ? draw_counts_as_success_
-                                          : ((signed_plies > 0) == is_claimant_turn);
+                                          : ((*signed_plies > 0) == is_claimant_turn);
             if (!is_favorable) {
                 throw std::runtime_error("Strategy enters an unfavorable tablebase position");
             }
-            max_plies_to_capture = static_cast<unsigned>(std::abs(signed_plies));
+            max_plies_to_capture = static_cast<unsigned>(std::abs(*signed_plies));
             ++terminals;
         } else if (has_winning_capture(position)) {
             if (!is_claimant_turn) {

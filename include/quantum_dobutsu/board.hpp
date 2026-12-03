@@ -1,8 +1,10 @@
 #pragma once
 
 #include <array>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace quantum {
 
@@ -52,10 +54,7 @@ struct PositionKey {
     std::uint64_t first = 0;
     std::uint64_t second = 0;
 
-    bool operator==(const PositionKey& other) const = default;
-    bool operator<(const PositionKey& other) const {
-        return first < other.first || (first == other.first && second < other.second);
-    }
+    auto operator<=>(const PositionKey&) const = default;
 };
 
 // Self-documenting accessors for packed piece bytes and candidate nibbles.
@@ -89,7 +88,7 @@ constexpr unsigned mirror_square_horizontally(unsigned square) {
 void initialize_tables();
 
 Position initial_position();
-std::size_t generate_successors(const Position& parent, Successor* output);
+std::size_t generate_successors(const Position& parent, std::span<Successor> output);
 bool has_winning_capture(const Position& parent);
 
 // Canonical key removing turn orientation, horizontal reflection, and slot labels

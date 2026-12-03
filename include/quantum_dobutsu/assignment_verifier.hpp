@@ -53,7 +53,7 @@ public:
     }
 
     std::size_t generate(const Position& position,
-                         Successor* moves,
+                         std::span<Successor> moves,
                          bool capture_only = false) const {
         const unsigned mover_side = side_to_move(position);
         std::array<int, kBoardSquares> occupant_slot;
@@ -122,12 +122,12 @@ public:
                     }
 
                     auto& successor = moves[move_count++];
-                    successor = {
-                        position,
-                        static_cast<std::uint8_t>(mover_slot),
-                        static_cast<std::uint8_t>(destination),
-                        promote,
-                        captures_certain_lion,
+                    successor = Successor{
+                        .position = position,
+                        .piece = static_cast<std::uint8_t>(mover_slot),
+                        .destination = static_cast<std::uint8_t>(destination),
+                        .promotes = promote,
+                        .wins = captures_certain_lion,
                     };
 
                     auto& next_position = successor.position;

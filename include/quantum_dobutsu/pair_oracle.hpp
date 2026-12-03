@@ -7,6 +7,7 @@
 #include <bit>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -15,8 +16,6 @@ namespace quantum {
 // Memory-mapped lookup table for a single two-role ambiguity mask.
 class PairOracle {
 public:
-    static constexpr int kUnresolved = -32768;
-
     PairOracle(unsigned ambiguous_role_mask, const char* table_path, bool is_complete_table)
         : index_(ambiguous_role_mask), is_complete_table_(is_complete_table) {
         const int fd = open(table_path, O_RDONLY);
@@ -47,10 +46,10 @@ public:
     PairOracle(const PairOracle&) = delete;
     PairOracle& operator=(const PairOracle&) = delete;
 
-    // Signed plies to capture (>0 win, <0 loss, 0 draw), or kUnresolved if ineligible/unsolved.
-    int lookup_signed_plies(const Position& position) const {
+    // Signed plies to capture (>0 win, <0 loss, 0 draw), or std::nullopt if ineligible/unsolved.
+    std::optional<int> lookup_signed_plies(const Position& position) const {
         if (!index_.eligible(position)) {
-            return kUnresolved;
+            return std::nullopt;
         }
         const int state_id = index_.rank(position);
         if (state_id < 0) {
@@ -58,12 +57,14 @@ public:
         }
         const int raw_entry = __atomic_load_n(distances_ + state_id, __ATOMIC_RELAXED);
         if (raw_entry == 0) {
-            return is_complete_table_ ? 0 : kUnresolved;
+            return is_complete_table_ ? std::optional<int>{0} : std::nullopt;
         }
-        return raw_entry == kUnresolved ? 0 : raw_entry;
+        return raw_entry == kDrawFileCode ? 0 : raw_entry;
     }
 
 private:
+    static constexpr int kDrawFileCode = -32768;
+
     OnePairIndex index_;
     bool is_complete_table_ = false;
     const std::int16_t* distances_ = nullptr;
@@ -109,15 +110,15 @@ public:
             std::make_unique<PairOracle>(ambiguous_role_mask, table_path, is_complete_table);
     }
 
-    int lookup_signed_plies(const Position& position) const {
+    std::optional<int> lookup_signed_plies(const Position& position) const {
         const unsigned group0_pair = group_pair_signature_[position.candidates[0]];
         const unsigned group1_pair = group_pair_signature_[position.candidates[1]];
         if (group0_pair != 0 && group1_pair != 0) {
-            return PairOracle::kUnresolved;
+            return std::nullopt;
         }
         const unsigned active_pair_mask = group0_pair | group1_pair;
         if (active_pair_mask >= oracles_by_mask_.size() || !oracles_by_mask_[active_pair_mask]) {
-            return PairOracle::kUnresolved;
+            return std::nullopt;
         }
         return oracles_by_mask_[active_pair_mask]->lookup_signed_plies(position);
     }

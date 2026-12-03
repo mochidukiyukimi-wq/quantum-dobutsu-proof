@@ -95,7 +95,7 @@ void test_move_ordering() {
     require(count > 1, "initial position has multiple moves");
 
     MoveOrdering ordering;
-    ordering.prefer(pos, moves, count, 10);
+    ordering.prefer(pos, std::span<Successor>{moves, count}, 10);
     const unsigned enemy_squares = (pos.occupancy_and_turn >> 16) & kBoardOccupancyMask;
     const int top_score = tactical_score(moves[0], 0, enemy_squares);
     for (std::size_t i = 1; i < count; ++i) {

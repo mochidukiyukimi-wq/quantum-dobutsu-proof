@@ -37,7 +37,7 @@ int main(int argc, char** argv) {
     std::uint64_t moves = 0;
     std::uint64_t captures = 0;
     std::uint64_t edges = 0;
-    auto read_move = [&](const Position&, const Successor*, std::size_t) {
+    auto read_move = [&](const Position&, std::span<const Successor>) {
         const int move = input.get();
         if (move == EOF) {
             throw std::runtime_error("Missing strategy byte");

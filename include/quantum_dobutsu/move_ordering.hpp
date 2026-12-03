@@ -5,6 +5,7 @@
 #include <bit>
 #include <cstddef>
 #include <limits>
+#include <span>
 #include <utility>
 
 namespace quantum {
@@ -32,10 +33,9 @@ struct MoveOrdering {
     bool enabled = true;
 
     void prefer(const Position& parent,
-                Successor* moves,
-                std::size_t move_count,
+                std::span<Successor> moves,
                 unsigned remaining_plies) const {
-        if (!enabled || remaining_plies < 3 || move_count < 2) {
+        if (!enabled || remaining_plies < 3 || moves.size() < 2) {
             return;
         }
         const unsigned mover_side = side_to_move(parent);
@@ -44,7 +44,7 @@ struct MoveOrdering {
 
         int best_score = std::numeric_limits<int>::min();
         std::size_t best_move_index = 0;
-        for (std::size_t i = 0; i < move_count; ++i) {
+        for (std::size_t i = 0; i < moves.size(); ++i) {
             const int score = tactical_score(moves[i], mover_side, enemy_occupied_squares);
             if (score > best_score) {
                 best_score = score;

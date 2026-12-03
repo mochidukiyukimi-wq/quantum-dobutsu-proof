@@ -70,7 +70,7 @@ unsigned check_capture_strategy(const Position& position,
                                 bool fold_independent_origins = false,
                                 const AssignmentVerifier* independent_rules = nullptr) {
     const bool can_capture_lion_now =
-        independent_rules != nullptr ? (independent_rules->generate(position, nullptr, true) != 0)
+        independent_rules != nullptr ? (independent_rules->generate(position, {}, true) != 0)
                                      : has_winning_capture(position);
     if (can_capture_lion_now) {
         if (!is_claimant_turn) {
@@ -91,20 +91,21 @@ unsigned check_capture_strategy(const Position& position,
 
     cached_max_plies = CaptureDepths::kVisitingSentinel;
     const auto normalized_position = from_key(key);
-    Successor moves[kMaxSuccessors];
+    Successor move_buffer[kMaxSuccessors];
     const auto move_count = independent_rules != nullptr
-                                ? independent_rules->generate(normalized_position, moves)
-                                : generate_successors(normalized_position, moves);
-    if (move_count == 0) {
+                                ? independent_rules->generate(normalized_position, move_buffer)
+                                : generate_successors(normalized_position, move_buffer);
+    const std::span<const Successor> moves{move_buffer, move_count};
+    if (moves.empty()) {
         throw std::runtime_error("Winning strategy permits stalemate");
     }
 
     const std::size_t first_move =
-        is_claimant_turn ? choose_move(normalized_position, moves, move_count) : std::size_t{0};
-    if (first_move >= move_count) {
+        is_claimant_turn ? choose_move(normalized_position, moves) : std::size_t{0};
+    if (first_move >= moves.size()) {
         throw std::runtime_error("Strategy byte does not select a legal move");
     }
-    const std::size_t end_move = is_claimant_turn ? (first_move + 1) : move_count;
+    const std::size_t end_move = is_claimant_turn ? (first_move + 1) : moves.size();
 
     unsigned longest_branch_plies = 0;
     for (std::size_t i = first_move; i < end_move; ++i) {

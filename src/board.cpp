@@ -202,7 +202,7 @@ std::uint64_t pack_sorted_origin_group(std::array<std::uint16_t, kPiecesPerOrigi
 }
 
 template <unsigned kMoverSide>
-std::size_t generate_moves_for_side(const Position& parent, Successor* output) {
+std::size_t generate_moves_for_side(const Position& parent, std::span<Successor> output) {
     constexpr unsigned kEnemySide = kMoverSide ^ 1U;
     const unsigned own_occupancy =
         (parent.occupancy_and_turn >> (kMoverSide * 16)) & kBoardOccupancyMask;
@@ -237,12 +237,12 @@ std::size_t generate_moves_for_side(const Position& parent, Successor* output) {
             destination_options &= destination_options - 1U;
 
             auto& successor = output[move_count++];
-            successor = {
-                parent,
-                static_cast<std::uint8_t>(mover_slot),
-                static_cast<std::uint8_t>(destination),
-                promote != 0,
-                false,
+            successor = Successor{
+                .position = parent,
+                .piece = static_cast<std::uint8_t>(mover_slot),
+                .destination = static_cast<std::uint8_t>(destination),
+                .promotes = (promote != 0),
+                .wins = false,
             };
 
             const unsigned remaining_roles =
@@ -311,7 +311,8 @@ Position initial_position() {
     return position;
 }
 
-std::size_t generate_successors(const Position& parent, Successor* output) {
+std::size_t generate_successors(const Position& parent, std::span<Successor> output) {
+    assert(output.size() >= kMaxSuccessors);
     return side_to_move(parent) != 0 ? generate_moves_for_side<1>(parent, output)
                                      : generate_moves_for_side<0>(parent, output);
 }

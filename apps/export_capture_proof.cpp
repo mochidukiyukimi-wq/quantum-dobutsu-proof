@@ -65,12 +65,12 @@ int main(int argc, char** argv) {
     std::uint64_t capture_leaves = 0;
     std::uint64_t checked_edges = 0;
 
-    auto orbit_signed_plies = [&](const Position& position) {
+    auto orbit_signed_plies = [&](const Position& position) -> std::optional<int> {
         if (resolved_table.eligible(position)) {
             return resolved_table.signed_plies_to_capture(position);
         }
-        const int ordinary_plies = pair_tables.lookup_signed_plies(position);
-        if (ordinary_plies == PairOracle::kUnresolved || ordinary_plies == 0) {
+        const auto ordinary_plies = pair_tables.lookup_signed_plies(position);
+        if (!ordinary_plies || *ordinary_plies == 0) {
             return ordinary_plies;
         }
         // Symmetry orbits can store mirror images with different valid upper bounds.
@@ -86,34 +86,32 @@ int main(int argc, char** argv) {
                 (encoded_piece & ~kSquareMask) | mirror_square_horizontally(square));
             mirrored.occupancy_and_turn |= 1U << (encoded_piece & 31U);
         }
-        const int mirrored_plies = pair_tables.lookup_signed_plies(mirrored);
-        if ((mirrored_plies > 0) != (ordinary_plies > 0) ||
-            (mirrored_plies < 0) != (ordinary_plies < 0)) {
+        const auto mirrored_plies = pair_tables.lookup_signed_plies(mirrored);
+        if (!mirrored_plies || (*mirrored_plies > 0) != (*ordinary_plies > 0) ||
+            (*mirrored_plies < 0) != (*ordinary_plies < 0)) {
             throw std::runtime_error("One-pair WDL differs under reflection");
         }
-        return ordinary_plies > 0 ? std::min(ordinary_plies, mirrored_plies)
-                                  : std::max(ordinary_plies, mirrored_plies);
+        return *ordinary_plies > 0 ? std::min(*ordinary_plies, *mirrored_plies)
+                                   : std::max(*ordinary_plies, *mirrored_plies);
     };
 
-    auto choose_winning_move = [&](const Position& position,
-                                   const Successor* moves,
-                                   std::size_t move_count) {
-        std::size_t chosen_index = move_count;
-        const int parent_signed_plies = orbit_signed_plies(position);
-        if (parent_signed_plies != PairOracle::kUnresolved) {
-            if (parent_signed_plies <= 0) {
+    auto choose_winning_move = [&](const Position& position, std::span<const Successor> moves) {
+        std::size_t chosen_index = moves.size();
+        const auto parent_signed_plies = orbit_signed_plies(position);
+        if (parent_signed_plies.has_value()) {
+            if (*parent_signed_plies <= 0) {
                 throw std::runtime_error("Endgame is not a claimant win");
             }
             int shortest_opponent_loss_plies = 32768;
-            for (std::size_t i = 0; i < move_count; ++i) {
-                const int child_signed_plies = orbit_signed_plies(moves[i].position);
-                if (child_signed_plies != PairOracle::kUnresolved && child_signed_plies < 0 &&
-                    -child_signed_plies < shortest_opponent_loss_plies) {
-                    shortest_opponent_loss_plies = -child_signed_plies;
+            for (std::size_t i = 0; i < moves.size(); ++i) {
+                const auto child_signed_plies = orbit_signed_plies(moves[i].position);
+                if (child_signed_plies && *child_signed_plies < 0 &&
+                    -*child_signed_plies < shortest_opponent_loss_plies) {
+                    shortest_opponent_loss_plies = -*child_signed_plies;
                     chosen_index = i;
                 }
             }
-            if (shortest_opponent_loss_plies >= parent_signed_plies) {
+            if (shortest_opponent_loss_plies >= *parent_signed_plies) {
                 throw std::runtime_error("Endgame proof rank did not decrease");
             }
         } else {
@@ -121,14 +119,14 @@ int main(int argc, char** argv) {
             if (stored == opening_policy.end()) {
                 throw std::runtime_error("Missing quantum opening move");
             }
-            for (std::size_t i = 0; i < move_count; ++i) {
+            for (std::size_t i = 0; i < moves.size(); ++i) {
                 if (strategy_key(moves[i].position) == stored->second) {
                     chosen_index = i;
                     break;
                 }
             }
         }
-        if (chosen_index == move_count) {
+        if (chosen_index == moves.size()) {
             throw std::runtime_error("Cannot select a winning move");
         }
 

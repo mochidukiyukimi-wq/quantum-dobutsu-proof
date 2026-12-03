@@ -46,10 +46,9 @@ public:
                                      : ((signed_plies > 0) == is_claimant_turn);
         }
         if (pair_tables_ != nullptr) {
-            const int signed_plies = pair_tables_->lookup_signed_plies(position);
-            if (signed_plies != PairOracle::kUnresolved) {
-                return signed_plies == 0 ? draw_counts_as_success
-                                         : ((signed_plies > 0) == is_claimant_turn);
+            if (const auto signed_plies = pair_tables_->lookup_signed_plies(position)) {
+                return *signed_plies == 0 ? draw_counts_as_success
+                                          : ((*signed_plies > 0) == is_claimant_turn);
             }
         }
         if (remaining_plies == 0) {
@@ -99,23 +98,24 @@ public:
             return succeeded;
         };
 
-        Successor moves[kMaxSuccessors];
-        const auto move_count = generate_successors(position, moves);
-        if (move_count == 0) {
+        Successor move_buffer[kMaxSuccessors];
+        const auto move_count = generate_successors(position, move_buffer);
+        const std::span<Successor> moves{move_buffer, move_count};
+        if (moves.empty()) {
             return store_result(draw_counts_as_success);
         }
-        for (std::size_t i = 0; i < move_count; ++i) {
-            if (moves[i].wins) {
+        for (const auto& move : moves) {
+            if (move.wins) {
                 return store_result(is_claimant_turn);
             }
         }
 
-        move_ordering_.prefer(position, moves, move_count, remaining_plies);
-        for (std::size_t i = 0; i < move_count; ++i) {
-            if (can_force(moves[i].position, remaining_plies - 1, !is_claimant_turn,
+        move_ordering_.prefer(position, moves, remaining_plies);
+        for (const auto& move : moves) {
+            if (can_force(move.position, remaining_plies - 1, !is_claimant_turn,
                           draw_counts_as_success) == is_claimant_turn) {
                 if (is_claimant_turn && witness_ != nullptr) {
-                    witness_->remember(position, moves[i].position);
+                    witness_->remember(position, move.position);
                 }
                 return store_result(is_claimant_turn);
             }
