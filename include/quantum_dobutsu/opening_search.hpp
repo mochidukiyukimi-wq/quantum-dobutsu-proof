@@ -18,8 +18,8 @@ public:
 };
 
 // Bounded AND/OR search proving forced reachability into verified endgame
-// tablebases (fully resolved + one-pair tables). No history tracking is needed
-// during search because any finite-depth winning strategy is automatically acyclic.
+// tablebases (fully resolved + one-pair tables). Uses a 2-way set-associative
+// transposition table with proven-entry protection and tactical move ordering.
 class OpeningSearch {
 public:
     std::uint64_t calls = 0;
@@ -29,7 +29,10 @@ public:
                   const PairTables* pairs = nullptr,
                   unsigned memo_bits = 20,
                   WinningMoveRecorder* witness = nullptr)
-        : memo_(std::size_t{1} << memo_bits), table_(table), pairs_(pairs), witness_(witness) {}
+        : buckets_(std::size_t{1} << (memo_bits > 0 ? memo_bits - 1 : 0)),
+          table_(table),
+          pairs_(pairs),
+          witness_(witness) {}
 
     bool can_force(const Position& position,
                    unsigned remaining,
@@ -59,8 +62,9 @@ public:
             key = strategy_key(position);
             const auto hash =
                 (key.first ^ (key.second * 0x9e3779b97f4a7c15ULL)) * 0xbf58476d1ce4e5b9ULL;
-            slot = &memo_[(hash ^ (hash >> 31)) & (memo_.size() - 1)];
-            if (slot->key == key) {
+            auto& bucket = buckets_[(hash ^ (hash >> 31)) & (buckets_.size() - 1)];
+            slot = select_slot(bucket, key);
+            if (slot->key == key && !is_empty(*slot)) {
                 if ((slot->proven & (1U << goal)) != 0) {
                     return true;
                 }
@@ -73,7 +77,7 @@ public:
 
         auto record = [&](bool success) {
             if (slot != nullptr) {
-                if (!(slot->key == key)) {
+                if (!(slot->key == key) || is_empty(*slot)) {
                     *slot = {};
                     slot->key = key;
                 }
@@ -118,7 +122,44 @@ private:
         std::array<std::uint8_t, 4> failed_depth{};
     };
 
-    std::vector<Entry> memo_;
+    struct Bucket {
+        Entry slots[2];
+    };
+
+    static unsigned max_failed_depth(const Entry& entry) {
+        return std::max({entry.failed_depth[0], entry.failed_depth[1], entry.failed_depth[2],
+                         entry.failed_depth[3]});
+    }
+
+    static bool is_empty(const Entry& entry) {
+        return entry.proven == 0 && max_failed_depth(entry) == 0;
+    }
+
+    Entry* select_slot(Bucket& bucket, PositionKey key) {
+        if (bucket.slots[0].key == key && !is_empty(bucket.slots[0])) {
+            return &bucket.slots[0];
+        }
+        if (bucket.slots[1].key == key && !is_empty(bucket.slots[1])) {
+            return &bucket.slots[1];
+        }
+        if (is_empty(bucket.slots[0])) {
+            return &bucket.slots[0];
+        }
+        if (is_empty(bucket.slots[1])) {
+            return &bucket.slots[1];
+        }
+        // Protect proven entries from eviction; tie-break by shallower failed depth.
+        const bool p0 = bucket.slots[0].proven != 0;
+        const bool p1 = bucket.slots[1].proven != 0;
+        if (p0 != p1) {
+            return p0 ? &bucket.slots[1] : &bucket.slots[0];
+        }
+        return max_failed_depth(bucket.slots[0]) <= max_failed_depth(bucket.slots[1])
+                   ? &bucket.slots[0]
+                   : &bucket.slots[1];
+    }
+
+    std::vector<Bucket> buckets_;
     const ResolvedTablebase& table_;
     const PairTables* pairs_ = nullptr;
     MoveOrdering ordering_;

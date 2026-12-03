@@ -59,7 +59,7 @@ int main(int argc, char** argv) {
         }
 
         CertificateVerifier checker(table, pairs, recorder.choices, goal == "safe");
-        checker.verify(strategy_key(initial_position()), side == "first");
+        const unsigned bound = checker.verify(strategy_key(initial_position()), side == "first");
 
         std::ofstream out(argv[5]);
         out.exceptions(std::ios::badbit | std::ios::failbit);
@@ -74,7 +74,7 @@ int main(int argc, char** argv) {
         std::cout << "certificate_states=" << checker.states()
                   << " strategy_moves=" << checker.required_moves.size()
                   << " terminals=" << checker.terminals << " cycles=" << checker.cycles
-                  << std::endl;
+                  << " capture_upper_bound_plies=" << bound << std::endl;
         return 0;
     }
 
