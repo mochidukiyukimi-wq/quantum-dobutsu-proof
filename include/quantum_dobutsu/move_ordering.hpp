@@ -11,16 +11,20 @@ namespace quantum {
 
 // Tactical move-ordering heuristic used during opening proof search.
 // Prefers captures, promotions, and widening the lion-candidate advantage.
-inline int tactical_score(const Successor& move, unsigned side, unsigned enemy_squares) {
-    const unsigned enemy = side ^ 1U;
-    const auto lion_count = [](unsigned candidates) {
-        return std::popcount(candidates & 0x1111U);
+inline int tactical_score(const Successor& move,
+                          unsigned mover_side,
+                          unsigned enemy_occupied_squares) {
+    constexpr unsigned kLionBitsInGroup = 0x1111U;
+    const unsigned enemy_side = mover_side ^ 1U;
+    const auto count_lion_candidates = [](unsigned group_candidates) {
+        return std::popcount(group_candidates & kLionBitsInGroup);
     };
-    const int lion_advantage =
-        lion_count(move.position.candidates[side]) - lion_count(move.position.candidates[enemy]);
-    const bool captures = (enemy_squares & (1U << move.destination)) != 0;
-    return 6 * static_cast<int>(captures) + 2 * static_cast<int>(move.promotes) +
-           3 * lion_advantage;
+    const int lion_candidate_advantage =
+        count_lion_candidates(move.position.candidates[mover_side]) -
+        count_lion_candidates(move.position.candidates[enemy_side]);
+    const bool is_capture = (enemy_occupied_squares & (1U << move.destination)) != 0;
+    return 6 * static_cast<int>(is_capture) + 2 * static_cast<int>(move.promotes) +
+           3 * lion_candidate_advantage;
 }
 
 // Promotes the single highest-scoring tactical move to index 0 without full sorting.
@@ -29,26 +33,26 @@ struct MoveOrdering {
 
     void prefer(const Position& parent,
                 Successor* moves,
-                std::size_t count,
-                unsigned remaining) const {
-        if (!enabled || remaining < 3 || count < 2) {
+                std::size_t move_count,
+                unsigned remaining_plies) const {
+        if (!enabled || remaining_plies < 3 || move_count < 2) {
             return;
         }
-        const unsigned side = (parent.occupancy_and_turn & kTurnBit) != 0 ? 1U : 0U;
-        const unsigned enemy_squares =
-            (parent.occupancy_and_turn >> (16 * (side ^ 1U))) & kBoardMask;
+        const unsigned mover_side = side_to_move(parent);
+        const unsigned enemy_occupied_squares =
+            (parent.occupancy_and_turn >> (16 * (mover_side ^ 1U))) & kBoardOccupancyMask;
 
         int best_score = std::numeric_limits<int>::min();
-        std::size_t best_move = 0;
-        for (std::size_t i = 0; i < count; ++i) {
-            const int score = tactical_score(moves[i], side, enemy_squares);
+        std::size_t best_move_index = 0;
+        for (std::size_t i = 0; i < move_count; ++i) {
+            const int score = tactical_score(moves[i], mover_side, enemy_occupied_squares);
             if (score > best_score) {
                 best_score = score;
-                best_move = i;
+                best_move_index = i;
             }
         }
-        if (best_move != 0) {
-            std::swap(moves[0], moves[best_move]);
+        if (best_move_index != 0) {
+            std::swap(moves[0], moves[best_move_index]);
         }
     }
 };

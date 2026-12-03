@@ -10,46 +10,48 @@
 
 namespace quantum {
 
-// Exact 81-bit state table (80-bit key + 1-bit claimant-turn flag).
-// Open addressing with full key equality ensures hash collisions never alias.
+// Exact 81-bit state table (80-bit position key + 1-bit claimant-turn flag).
+// Open addressing with full key equality guarantees hash collisions never alias.
 class CaptureDepths {
 public:
-    static constexpr unsigned kActive = 65535;
+    static constexpr unsigned kVisitingSentinel = 65535;
     std::size_t count = 0;
 
-    explicit CaptureDepths(unsigned bits) : slots_(std::size_t{1} << bits) {}
+    explicit CaptureDepths(unsigned table_index_bits) : slots_(std::size_t{1} << table_index_bits) {}
 
-    std::uint16_t& find(PositionKey key, bool claimant_turn) {
-        const std::uint64_t low = key.first | (key.second << 40);
-        const unsigned high = static_cast<unsigned>(key.second >> 24) |
-                              (static_cast<unsigned>(claimant_turn) << 16);
+    std::uint16_t& find(PositionKey key, bool is_claimant_turn) {
+        const std::uint64_t low_bits = key.first | (key.second << 40);
+        const unsigned high_bits = static_cast<unsigned>(key.second >> 24) |
+                                   (static_cast<unsigned>(is_claimant_turn) << 16);
         const auto hash =
-            (low ^ (static_cast<std::uint64_t>(high) * 0x9e3779b97f4a7c15ULL)) *
+            (low_bits ^ (static_cast<std::uint64_t>(high_bits) * 0x9e3779b97f4a7c15ULL)) *
             0xbf58476d1ce4e5b9ULL;
-        std::size_t slot = static_cast<std::size_t>(hash ^ (hash >> 31)) & (slots_.size() - 1);
+        std::size_t slot_index =
+            static_cast<std::size_t>(hash ^ (hash >> 31)) & (slots_.size() - 1);
 
-        while (slots_[slot].depth != 0 &&
-               (slots_[slot].low != low || slots_[slot].high != high)) {
-            slot = (slot + 1) & (slots_.size() - 1);
+        while (slots_[slot_index].max_plies != 0 &&
+               (slots_[slot_index].low_bits != low_bits ||
+                slots_[slot_index].high_bits != high_bits)) {
+            slot_index = (slot_index + 1) & (slots_.size() - 1);
         }
 
-        auto& entry = slots_[slot];
-        if (entry.depth == 0) {
+        auto& entry = slots_[slot_index];
+        if (entry.max_plies == 0) {
             if (count >= slots_.size() * 7 / 8) {
                 throw std::runtime_error("Increase verifier table bits");
             }
             ++count;
-            entry.low = low;
-            entry.high = high;
+            entry.low_bits = low_bits;
+            entry.high_bits = high_bits;
         }
-        return entry.depth;
+        return entry.max_plies;
     }
 
 private:
     struct Slot {
-        std::uint64_t low = 0;
-        std::uint32_t high = 0;
-        std::uint16_t depth = 0;
+        std::uint64_t low_bits = 0;
+        std::uint32_t high_bits = 0;
+        std::uint16_t max_plies = 0;
     };
 
     std::vector<Slot> slots_;
@@ -58,71 +60,75 @@ private:
 // Recursively verifies a standalone capture proof without any endgame tablebase.
 // The strategy stream supplies one move index per newly visited claimant state,
 // while every legal opponent response is checked until an immediate lion capture.
-template <class Choose>
+template <class ChooseMoveFn>
 unsigned check_capture_strategy(const Position& position,
-                                bool claimant_turn,
-                                CaptureDepths& cache,
-                                Choose& choose,
-                                std::uint64_t& edges,
-                                std::uint64_t& captures,
+                                bool is_claimant_turn,
+                                CaptureDepths& verified_depths,
+                                ChooseMoveFn& choose_move,
+                                std::uint64_t& checked_edges,
+                                std::uint64_t& capture_leaves,
                                 bool fold_independent_origins = false,
-                                const AssignmentVerifier* reference = nullptr) {
-    const bool capture = reference != nullptr ? reference->generate(position, nullptr, true) != 0
-                                              : has_winning_capture(position);
-    if (capture) {
-        if (!claimant_turn) {
+                                const AssignmentVerifier* independent_rules = nullptr) {
+    const bool can_capture_lion_now =
+        independent_rules != nullptr ? (independent_rules->generate(position, nullptr, true) != 0)
+                                     : has_winning_capture(position);
+    if (can_capture_lion_now) {
+        if (!is_claimant_turn) {
             throw std::runtime_error("Opponent can capture the lion");
         }
-        ++captures;
+        ++capture_leaves;
         return 1;
     }
 
     const auto key = fold_independent_origins ? strategy_key(position) : canonical_key(position);
-    auto& rank = cache.find(key, claimant_turn);
-    if (rank == CaptureDepths::kActive) {
+    auto& cached_max_plies = verified_depths.find(key, is_claimant_turn);
+    if (cached_max_plies == CaptureDepths::kVisitingSentinel) {
         throw std::runtime_error("Winning strategy permits a cycle");
     }
-    if (rank != 0) {
-        return rank;
+    if (cached_max_plies != 0) {
+        return cached_max_plies;
     }
 
-    rank = CaptureDepths::kActive;
-    const auto normalized = from_key(key);
+    cached_max_plies = CaptureDepths::kVisitingSentinel;
+    const auto normalized_position = from_key(key);
     Successor moves[kMaxSuccessors];
-    const auto count = reference != nullptr ? reference->generate(normalized, moves)
-                                            : generate_successors(normalized, moves);
-    if (count == 0) {
+    const auto move_count = independent_rules != nullptr
+                                ? independent_rules->generate(normalized_position, moves)
+                                : generate_successors(normalized_position, moves);
+    if (move_count == 0) {
         throw std::runtime_error("Winning strategy permits stalemate");
     }
 
-    const auto first = claimant_turn ? choose(normalized, moves, count) : std::size_t{0};
-    if (first >= count) {
+    const std::size_t first_move =
+        is_claimant_turn ? choose_move(normalized_position, moves, move_count) : std::size_t{0};
+    if (first_move >= move_count) {
         throw std::runtime_error("Strategy byte does not select a legal move");
     }
-    const auto end = claimant_turn ? first + 1 : count;
+    const std::size_t end_move = is_claimant_turn ? (first_move + 1) : move_count;
 
-    unsigned longest = 0;
-    for (std::size_t i = first; i < end; ++i) {
+    unsigned longest_branch_plies = 0;
+    for (std::size_t i = first_move; i < end_move; ++i) {
         if (moves[i].wins) {
             throw std::logic_error("Terminal and move generation disagree");
         }
-        ++edges;
-        longest = std::max(longest,
-                           check_capture_strategy(moves[i].position,
-                                                  !claimant_turn,
-                                                  cache,
-                                                  choose,
-                                                  edges,
-                                                  captures,
-                                                  fold_independent_origins,
-                                                  reference));
+        ++checked_edges;
+        longest_branch_plies =
+            std::max(longest_branch_plies,
+                     check_capture_strategy(moves[i].position,
+                                            !is_claimant_turn,
+                                            verified_depths,
+                                            choose_move,
+                                            checked_edges,
+                                            capture_leaves,
+                                            fold_independent_origins,
+                                            independent_rules));
     }
 
-    if (longest + 1 >= CaptureDepths::kActive) {
+    if (longest_branch_plies + 1 >= CaptureDepths::kVisitingSentinel) {
         throw std::runtime_error("Capture bound overflow");
     }
-    rank = static_cast<std::uint16_t>(1 + longest);
-    return rank;
+    cached_max_plies = static_cast<std::uint16_t>(1 + longest_branch_plies);
+    return cached_max_plies;
 }
 
 } // namespace quantum

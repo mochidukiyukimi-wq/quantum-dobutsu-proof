@@ -25,114 +25,122 @@ public:
     std::uint64_t calls = 0;
     std::uint64_t table_hits = 0;
 
-    OpeningSearch(const ResolvedTablebase& table,
-                  const PairTables* pairs = nullptr,
-                  unsigned memo_bits = 20,
+    OpeningSearch(const ResolvedTablebase& resolved_table,
+                  const PairTables* pair_tables = nullptr,
+                  unsigned table_index_bits = 20,
                   WinningMoveRecorder* witness = nullptr)
-        : buckets_(std::size_t{1} << (memo_bits > 0 ? memo_bits - 1 : 0)),
-          table_(table),
-          pairs_(pairs),
+        : buckets_(std::size_t{1} << (table_index_bits > 0 ? table_index_bits - 1 : 0)),
+          resolved_table_(resolved_table),
+          pair_tables_(pair_tables),
           witness_(witness) {}
 
     bool can_force(const Position& position,
-                   unsigned remaining,
-                   bool target_turn,
-                   bool draw_counts) {
+                   unsigned remaining_plies,
+                   bool is_claimant_turn,
+                   bool draw_counts_as_success) {
         ++calls;
-        if (table_.eligible(position)) {
+        if (resolved_table_.eligible(position)) {
             ++table_hits;
-            const int d = table_.distance(position);
-            return d == 0 ? draw_counts : ((d > 0) == target_turn);
+            const int signed_plies = resolved_table_.signed_plies_to_capture(position);
+            return signed_plies == 0 ? draw_counts_as_success
+                                     : ((signed_plies > 0) == is_claimant_turn);
         }
-        if (pairs_ != nullptr) {
-            const int d = pairs_->lookup(position);
-            if (d != PairOracle::kUnresolved) {
-                return d == 0 ? draw_counts : ((d > 0) == target_turn);
+        if (pair_tables_ != nullptr) {
+            const int signed_plies = pair_tables_->lookup_signed_plies(position);
+            if (signed_plies != PairOracle::kUnresolved) {
+                return signed_plies == 0 ? draw_counts_as_success
+                                         : ((signed_plies > 0) == is_claimant_turn);
             }
         }
-        if (remaining == 0) {
+        if (remaining_plies == 0) {
             return false;
         }
 
-        const unsigned goal =
-            static_cast<unsigned>(target_turn) | (static_cast<unsigned>(draw_counts) << 1);
-        Entry* slot = nullptr;
+        // 2-bit index over (is_claimant_turn, draw_counts_as_success).
+        const unsigned goal_slot = static_cast<unsigned>(is_claimant_turn) |
+                                   (static_cast<unsigned>(draw_counts_as_success) << 1);
+        const unsigned opposite_goal_slot = goal_slot ^ 3U;
+
+        Entry* cache_slot = nullptr;
         PositionKey key{};
-        if (remaining >= 2) {
+        if (remaining_plies >= 2) {
             key = strategy_key(position);
             const auto hash =
                 (key.first ^ (key.second * 0x9e3779b97f4a7c15ULL)) * 0xbf58476d1ce4e5b9ULL;
             auto& bucket = buckets_[(hash ^ (hash >> 31)) & (buckets_.size() - 1)];
-            slot = select_slot(bucket, key);
-            if (slot->key == key && !is_empty(*slot)) {
-                if ((slot->proven & (1U << goal)) != 0) {
+            cache_slot = select_slot(bucket, key);
+            if (cache_slot->key == key && !is_empty(*cache_slot)) {
+                if ((cache_slot->proven_goals_mask & (1U << goal_slot)) != 0) {
                     return true;
                 }
-                if ((slot->proven & (1U << (goal ^ 3U))) != 0 ||
-                    slot->failed_depth[goal] >= remaining) {
+                if ((cache_slot->proven_goals_mask & (1U << opposite_goal_slot)) != 0 ||
+                    cache_slot->max_failed_plies[goal_slot] >= remaining_plies) {
                     return false;
                 }
             }
         }
 
-        auto record = [&](bool success) {
-            if (slot != nullptr) {
-                if (!(slot->key == key) || is_empty(*slot)) {
-                    *slot = {};
-                    slot->key = key;
+        auto store_result = [&](bool succeeded) {
+            if (cache_slot != nullptr) {
+                if (!(cache_slot->key == key) || is_empty(*cache_slot)) {
+                    *cache_slot = {};
+                    cache_slot->key = key;
                 }
-                if (success) {
-                    slot->proven |= static_cast<std::uint8_t>((1U << goal) | (1U << (goal | 2U)));
+                if (succeeded) {
+                    // Proving a strict win also proves safety (draw_counts_as_success = true).
+                    cache_slot->proven_goals_mask |=
+                        static_cast<std::uint8_t>((1U << goal_slot) | (1U << (goal_slot | 2U)));
                 } else {
-                    slot->failed_depth[goal] = static_cast<std::uint8_t>(
-                        std::max<unsigned>(slot->failed_depth[goal], remaining));
+                    cache_slot->max_failed_plies[goal_slot] = static_cast<std::uint8_t>(
+                        std::max<unsigned>(cache_slot->max_failed_plies[goal_slot],
+                                           remaining_plies));
                 }
             }
-            return success;
+            return succeeded;
         };
 
         Successor moves[kMaxSuccessors];
-        const auto count = generate_successors(position, moves);
-        if (count == 0) {
-            return record(draw_counts);
+        const auto move_count = generate_successors(position, moves);
+        if (move_count == 0) {
+            return store_result(draw_counts_as_success);
         }
-        for (std::size_t i = 0; i < count; ++i) {
+        for (std::size_t i = 0; i < move_count; ++i) {
             if (moves[i].wins) {
-                return record(target_turn);
+                return store_result(is_claimant_turn);
             }
         }
 
-        ordering_.prefer(position, moves, count, remaining);
-        for (std::size_t i = 0; i < count; ++i) {
-            if (can_force(moves[i].position, remaining - 1, !target_turn, draw_counts) ==
-                target_turn) {
-                if (target_turn && witness_ != nullptr) {
+        move_ordering_.prefer(position, moves, move_count, remaining_plies);
+        for (std::size_t i = 0; i < move_count; ++i) {
+            if (can_force(moves[i].position, remaining_plies - 1, !is_claimant_turn,
+                          draw_counts_as_success) == is_claimant_turn) {
+                if (is_claimant_turn && witness_ != nullptr) {
                     witness_->remember(position, moves[i].position);
                 }
-                return record(target_turn);
+                return store_result(is_claimant_turn);
             }
         }
-        return record(!target_turn);
+        return store_result(!is_claimant_turn);
     }
 
 private:
     struct Entry {
         PositionKey key{};
-        std::uint8_t proven = 0;
-        std::array<std::uint8_t, 4> failed_depth{};
+        std::uint8_t proven_goals_mask = 0;
+        std::array<std::uint8_t, 4> max_failed_plies{};
     };
 
     struct Bucket {
         Entry slots[2];
     };
 
-    static unsigned max_failed_depth(const Entry& entry) {
-        return std::max({entry.failed_depth[0], entry.failed_depth[1], entry.failed_depth[2],
-                         entry.failed_depth[3]});
+    static unsigned deepest_failed_plies(const Entry& entry) {
+        return std::max({entry.max_failed_plies[0], entry.max_failed_plies[1],
+                         entry.max_failed_plies[2], entry.max_failed_plies[3]});
     }
 
     static bool is_empty(const Entry& entry) {
-        return entry.proven == 0 && max_failed_depth(entry) == 0;
+        return entry.proven_goals_mask == 0 && deepest_failed_plies(entry) == 0;
     }
 
     Entry* select_slot(Bucket& bucket, PositionKey key) {
@@ -149,20 +157,20 @@ private:
             return &bucket.slots[1];
         }
         // Protect proven entries from eviction; tie-break by shallower failed depth.
-        const bool p0 = bucket.slots[0].proven != 0;
-        const bool p1 = bucket.slots[1].proven != 0;
-        if (p0 != p1) {
-            return p0 ? &bucket.slots[1] : &bucket.slots[0];
+        const bool slot0_is_proven = bucket.slots[0].proven_goals_mask != 0;
+        const bool slot1_is_proven = bucket.slots[1].proven_goals_mask != 0;
+        if (slot0_is_proven != slot1_is_proven) {
+            return slot0_is_proven ? &bucket.slots[1] : &bucket.slots[0];
         }
-        return max_failed_depth(bucket.slots[0]) <= max_failed_depth(bucket.slots[1])
+        return deepest_failed_plies(bucket.slots[0]) <= deepest_failed_plies(bucket.slots[1])
                    ? &bucket.slots[0]
                    : &bucket.slots[1];
     }
 
     std::vector<Bucket> buckets_;
-    const ResolvedTablebase& table_;
-    const PairTables* pairs_ = nullptr;
-    MoveOrdering ordering_;
+    const ResolvedTablebase& resolved_table_;
+    const PairTables* pair_tables_ = nullptr;
+    MoveOrdering move_ordering_;
     WinningMoveRecorder* witness_ = nullptr;
 };
 

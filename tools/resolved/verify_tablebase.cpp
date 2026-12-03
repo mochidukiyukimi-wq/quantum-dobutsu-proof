@@ -55,7 +55,7 @@ int forward_value(const quantum::Position& position, const quantum::ResolvedTabl
         if (moves[i].wins) {
             throw std::logic_error("Immediate capture check failed");
         }
-        const int child = table.distance(moves[i].position);
+        const int child = table.signed_plies_to_capture(moves[i].position);
         if (child < 0) {
             const unsigned win_plies = static_cast<unsigned>(1 - child);
             if (quickest_win == 0 || win_plies < quickest_win) {
@@ -117,7 +117,7 @@ int main(int argc, char** argv) {
                     break;
                 }
                 const auto position = to_quantum_position(pieces, status);
-                const int value = table.distance(position);
+                const int value = table.signed_plies_to_capture(position);
                 const int expected = forward_value(position, table);
                 if (value != expected) {
                     if (errors.fetch_add(1) == 0) {

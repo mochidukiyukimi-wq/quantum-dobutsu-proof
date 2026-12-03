@@ -11,8 +11,8 @@
 int main(int argc, char** argv) {
     using namespace quantum;
 
-    const bool compact = argc > 1 && std::string(argv[argc - 1]) == "--compact";
-    if (compact) {
+    const bool use_compact_symmetry = argc > 1 && std::string(argv[argc - 1]) == "--compact";
+    if (use_compact_symmetry) {
         --argc;
     }
     if (argc < 6 || (argc - 6) % 2 != 0) {
@@ -22,122 +22,135 @@ int main(int argc, char** argv) {
     }
 
     initialize_tables();
-    std::ifstream in(argv[1]);
+    std::ifstream policy_file(argv[1]);
     std::string magic;
     std::string side;
     std::string goal;
-    std::size_t policy_size = 0;
-    if (!(in >> magic >> side >> goal >> policy_size) || magic != "QDO_POLICY_1" || goal != "win" ||
-        side != "first") {
+    std::size_t expected_policy_entries = 0;
+    if (!(policy_file >> magic >> side >> goal >> expected_policy_entries) ||
+        magic != "QDO_POLICY_1" || goal != "win" || side != "first") {
         throw std::runtime_error("Expected a first-player winning policy");
     }
 
-    CertificateMoves policy;
-    PositionKey parent;
-    PositionKey child;
-    while (in >> parent.first >> parent.second >> child.first >> child.second) {
-        policy.emplace(parent, child);
+    CertificateMoves opening_policy;
+    PositionKey parent_key;
+    PositionKey child_key;
+    while (policy_file >> parent_key.first >> parent_key.second >> child_key.first >>
+           child_key.second) {
+        opening_policy.emplace(parent_key, child_key);
     }
-    if (policy.size() != policy_size) {
+    if (opening_policy.size() != expected_policy_entries) {
         throw std::runtime_error("Policy entry count differs");
     }
 
-    ResolvedTablebase table(argv[2], argv[3]);
-    PairTables pairs;
+    ResolvedTablebase resolved_table(argv[2], argv[3]);
+    PairTables pair_tables;
     for (int i = 6; i < argc; i += 2) {
-        pairs.add(static_cast<unsigned>(std::stoul(argv[i])), argv[i + 1], true);
+        pair_tables.add(static_cast<unsigned>(std::stoul(argv[i])), argv[i + 1], true);
     }
 
-    const unsigned bits = static_cast<unsigned>(std::stoul(argv[5]));
-    if (bits < 8 || bits > 28) {
+    const unsigned cache_index_bits = static_cast<unsigned>(std::stoul(argv[5]));
+    if (cache_index_bits < 8 || cache_index_bits > 28) {
         throw std::runtime_error("Unsupported cache size (expected 8..28)");
     }
 
-    CaptureDepths cache(bits);
-    const std::filesystem::path output(argv[4]);
-    const std::filesystem::path temporary(output.string() + ".partial");
-    std::ofstream out(temporary, std::ios::binary);
-    out.exceptions(std::ios::badbit | std::ios::failbit);
-    out << (compact ? "QDO_CAPTURE_2 FIRST\n" : "QDO_CAPTURE_1 FIRST\n");
+    CaptureDepths verified_depths(cache_index_bits);
+    const std::filesystem::path output_path(argv[4]);
+    const std::filesystem::path partial_path(output_path.string() + ".partial");
+    std::ofstream proof_stream(partial_path, std::ios::binary);
+    proof_stream.exceptions(std::ios::badbit | std::ios::failbit);
+    proof_stream << (use_compact_symmetry ? "QDO_CAPTURE_2 FIRST\n" : "QDO_CAPTURE_1 FIRST\n");
 
-    std::uint64_t decisions = 0;
-    std::uint64_t captures = 0;
-    std::uint64_t edges = 0;
+    std::uint64_t written_decisions = 0;
+    std::uint64_t capture_leaves = 0;
+    std::uint64_t checked_edges = 0;
 
-    auto distance = [&](const Position& position) {
-        if (table.eligible(position)) {
-            return table.distance(position);
+    auto orbit_signed_plies = [&](const Position& position) {
+        if (resolved_table.eligible(position)) {
+            return resolved_table.signed_plies_to_capture(position);
         }
-        const int ordinary = pairs.lookup(position);
-        if (ordinary == PairOracle::kUnresolved || ordinary == 0) {
-            return ordinary;
+        const int ordinary_plies = pair_tables.lookup_signed_plies(position);
+        if (ordinary_plies == PairOracle::kUnresolved || ordinary_plies == 0) {
+            return ordinary_plies;
         }
         // Symmetry orbits can store mirror images with different valid upper bounds.
         // Pick the canonical orbit bound so ranks strictly decrease after reorientation.
         Position mirrored = position;
         mirrored.occupancy_and_turn &= kTurnBit;
-        for (auto& piece : mirrored.pieces) {
-            const unsigned sq = piece & 15U;
-            if (sq == kHandSquare) {
+        for (auto& encoded_piece : mirrored.pieces) {
+            const unsigned square = piece_square(encoded_piece);
+            if (square == kHandSquare) {
                 continue;
             }
-            piece = static_cast<std::uint8_t>((piece & ~15U) | (3 * (sq / 3) + 2 - sq % 3));
-            mirrored.occupancy_and_turn |= 1U << (piece & 31U);
+            encoded_piece = static_cast<std::uint8_t>(
+                (encoded_piece & ~kSquareMask) | mirror_square_horizontally(square));
+            mirrored.occupancy_and_turn |= 1U << (encoded_piece & 31U);
         }
-        const int reflected = pairs.lookup(mirrored);
-        if ((reflected > 0) != (ordinary > 0) || (reflected < 0) != (ordinary < 0)) {
+        const int mirrored_plies = pair_tables.lookup_signed_plies(mirrored);
+        if ((mirrored_plies > 0) != (ordinary_plies > 0) ||
+            (mirrored_plies < 0) != (ordinary_plies < 0)) {
             throw std::runtime_error("One-pair WDL differs under reflection");
         }
-        return ordinary > 0 ? std::min(ordinary, reflected) : std::max(ordinary, reflected);
+        return ordinary_plies > 0 ? std::min(ordinary_plies, mirrored_plies)
+                                  : std::max(ordinary_plies, mirrored_plies);
     };
 
-    auto choose = [&](const Position& position, const Successor* moves, std::size_t count) {
-        std::size_t chosen = count;
-        const int current = distance(position);
-        if (current != PairOracle::kUnresolved) {
-            if (current <= 0) {
+    auto choose_winning_move = [&](const Position& position,
+                                   const Successor* moves,
+                                   std::size_t move_count) {
+        std::size_t chosen_index = move_count;
+        const int parent_signed_plies = orbit_signed_plies(position);
+        if (parent_signed_plies != PairOracle::kUnresolved) {
+            if (parent_signed_plies <= 0) {
                 throw std::runtime_error("Endgame is not a claimant win");
             }
-            int shortest = 32768;
-            for (std::size_t i = 0; i < count; ++i) {
-                const int d = distance(moves[i].position);
-                if (d != PairOracle::kUnresolved && d < 0 && -d < shortest) {
-                    shortest = -d;
-                    chosen = i;
+            int shortest_opponent_loss_plies = 32768;
+            for (std::size_t i = 0; i < move_count; ++i) {
+                const int child_signed_plies = orbit_signed_plies(moves[i].position);
+                if (child_signed_plies != PairOracle::kUnresolved && child_signed_plies < 0 &&
+                    -child_signed_plies < shortest_opponent_loss_plies) {
+                    shortest_opponent_loss_plies = -child_signed_plies;
+                    chosen_index = i;
                 }
             }
-            if (shortest >= current) {
+            if (shortest_opponent_loss_plies >= parent_signed_plies) {
                 throw std::runtime_error("Endgame proof rank did not decrease");
             }
         } else {
-            const auto stored = policy.find(strategy_key(position));
-            if (stored == policy.end()) {
+            const auto stored = opening_policy.find(strategy_key(position));
+            if (stored == opening_policy.end()) {
                 throw std::runtime_error("Missing quantum opening move");
             }
-            for (std::size_t i = 0; i < count; ++i) {
+            for (std::size_t i = 0; i < move_count; ++i) {
                 if (strategy_key(moves[i].position) == stored->second) {
-                    chosen = i;
+                    chosen_index = i;
                     break;
                 }
             }
         }
-        if (chosen == count) {
+        if (chosen_index == move_count) {
             throw std::runtime_error("Cannot select a winning move");
         }
 
-        out.put(static_cast<char>(chosen));
-        if (++decisions % 1000000 == 0) {
-            std::cout << "decisions=" << decisions << " states=" << cache.count << std::endl;
+        proof_stream.put(static_cast<char>(chosen_index));
+        if (++written_decisions % 1000000 == 0) {
+            std::cout << "decisions=" << written_decisions
+                      << " states=" << verified_depths.count << std::endl;
         }
-        return chosen;
+        return chosen_index;
     };
 
-    const unsigned bound =
-        check_capture_strategy(initial_position(), true, cache, choose, edges, captures, compact);
-    out.close();
-    std::filesystem::rename(temporary, output);
-    std::cout << "exported decisions=" << decisions << " nonterminal_states=" << cache.count
-              << " edges=" << edges << " capture_leaves=" << captures << " max_plies=" << bound
-              << '\n';
+    const unsigned max_plies = check_capture_strategy(initial_position(),
+                                                      true,
+                                                      verified_depths,
+                                                      choose_winning_move,
+                                                      checked_edges,
+                                                      capture_leaves,
+                                                      use_compact_symmetry);
+    proof_stream.close();
+    std::filesystem::rename(partial_path, output_path);
+    std::cout << "exported decisions=" << written_decisions
+              << " nonterminal_states=" << verified_depths.count << " edges=" << checked_edges
+              << " capture_leaves=" << capture_leaves << " max_plies=" << max_plies << '\n';
     return 0;
 }
