@@ -1,0 +1,8 @@
+build/
+*.tb
+*.policy
+*.partial
+*.so
+*.o
+__pycache__/
+.DS_Store
