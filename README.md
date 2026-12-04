@@ -1,24 +1,34 @@
 # Quantum Dobutsu Shogi Proof
 
-Exact computer proof that the initial position of Quantum Dobutsu Shogi (3×4 board, unlimited plies, draw on second repetition, no try rule) is a **first-player win**. Implemented in C++20.
+Exact computer proofs that the initial position of Quantum Dobutsu Shogi (3×4 board, unlimited plies, draw on second repetition) is a **first-player win** across all three try-rule variants—**no try rule**, **certain-lion try**, and **candidate-lion try**. Implemented in C++20.
 
-## Result
+## Results
 
-- **Winner**: First player, opening with `B3→B2` (capturing the opposing center piece).
-- **Capture upper bound**: At most **153 plies** against all legal replies by the second player.
-- **Standalone proof**: [proofs/first-win.qproof](proofs/first-win.qproof) (8,946,571 bytes, SHA-256 `0c7fd06dc22760d2de5a1b336cf8ba3481faab60c5c79347883499cf695e96a1`).
-  - Non-terminal states: `14,231,025`
-  - Checked transitions: `49,968,607`
-  - Cycles: `0`
+All three variants are first-player wins opening with `B3→B2` (capturing the opposing center piece), with zero cycles in every standalone proof:
+
+| Rule variant | Winner | Max plies | Non-terminal states | Checked edges | Capture / Try leaves | Standalone proof |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| **No try** (capture only) | First (`B3→B2`) | 153 | 14,231,025 | 49,968,607 | 26,512,970 / 0 | [first-win.qproof](proofs/first-win.qproof) (8,946,571 B) |
+| **Certain-lion try** | First (`B3→B2`) | 182 | 8,127,391 | 31,680,142 | 13,461,212 / 5,231,780 | [try-certain-first-win.qproof](proofs/try-certain-first-win.qproof) (4,947,050 B) |
+| **Candidate-lion try** | First (`B3→B2`) | 182 | 7,927,301 | 30,829,877 | 12,861,250 / 5,304,637 | [try-candidate-first-win.qproof](proofs/try-candidate-first-win.qproof) (4,824,931 B) |
+
+SHA-256 checksums:
+- `proofs/first-win.qproof`: `0c7fd06dc22760d2de5a1b336cf8ba3481faab60c5c79347883499cf695e96a1`
+- `proofs/try-certain-first-win.qproof`: `314306c293a01f09ab8def03bc352a229f165d6f499c0c0c8001a4d0b8afc163`
+- `proofs/try-candidate-first-win.qproof`: `068c8af9f2919a88d4bec4185fa039f1691ba43e94ef5686c87cccc6e694ccda`
 
 ## Rules
 
-This proof assumes the following 3×4 Quantum Dobutsu Shogi ruleset (applying [Quantum Shogi detailed rules (2025-10-31)](https://na2hiro.hatenablog.com/entry/2025/10/31/%E9%87%8F%E5%AD%90%E5%B0%86%E6%A3%8B%E3%81%AE%E3%83%AB%E3%83%BC%E3%83%AB%E8%A9%B3%E8%A7%A3) to the 3×4 board):
+These proofs assume the following 3×4 Quantum Dobutsu Shogi ruleset (applying [Quantum Shogi detailed rules (2025-10-31)](https://na2hiro.hatenablog.com/entry/2025/10/31/%E9%87%8F%E5%AD%90%E5%B0%86%E6%A3%8B%E3%81%AE%E3%83%AB%E3%83%BC%E3%83%AB%E8%A9%B3%E8%A7%A3) to the 3×4 board):
 
 - **Pieces & superposition**: Each side starts with 4 pieces whose roles are a bijection onto `{lion, giraffe, elephant, chick}` within their original side. Captured pieces change owner but retain their original side's bijection constraint.
 - **Movement & promotion**: Standard Dobutsu Shogi steps (lion: 8 neighbors; giraffe: 4 orthogonal; elephant: 4 diagonal; chick: 1 forward; hen: 6 directions excluding rear diagonals). A piece may promote to a hen on moves entering or leaving the opponent's farthest rank (collapsing it to a chick); moving unpromoted into or dropping onto the farthest rank eliminates the chick candidate. Drops cannot promote. Two-chicks-on-same-file is allowed.
 - **Capture resolution**: Move legality and constraint propagation for the moving piece are applied **before** resolving the capture. If the captured piece is collapsed to a lion after that update, the mover wins immediately; otherwise the lion candidate is removed from the captured piece and it enters the mover's hand (unpromoted).
-- **Victory & draw**: **No try rule** (only capturing a certain lion wins). No ply limit. A game is drawn immediately upon the **second occurrence** of an identical position (board, hands, owners, promotions, per-origin candidate masks, and side to move; mirror reflections are not treated as repetitions) or when the side to move has no legal moves.
+- **Try rule variants** (evaluated at the start of a player's turn, i.e., after surviving the opponent's reply):
+  - **No try**: only capturing a certain lion wins.
+  - **Certain-lion try**: having a piece collapsed to a lion (`roles == {lion}`) on the opponent's farthest rank at the start of one's turn wins immediately.
+  - **Candidate-lion try**: having any piece retaining the lion candidate (`lion ∈ roles`) on the opponent's farthest rank at the start of one's turn wins immediately.
+- **Draw**: No ply limit. A game is drawn immediately upon the **second occurrence** of an identical position (board, hands, owners, promotions, per-origin candidate masks, and side to move; mirror reflections are not treated as repetitions) or when the side to move has no legal moves.
 
 ## Proof Architecture
 
@@ -41,11 +51,14 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-Verify the standalone proof directly (no tablebase required):
+Verify the standalone proofs directly (no tablebase required):
 
 ```bash
 ./build/verify_capture_proof proofs/first-win.qproof 24
 ./build/verify_capture_proof proofs/first-win.qproof 24 --explicit-assignments
+
+./build/verify_try_proof proofs/try-certain-first-win.qproof 24
+./build/verify_try_proof proofs/try-candidate-first-win.qproof 24
 ```
 
 ## Full Reproduction
@@ -77,7 +90,7 @@ done
 
 - `include/quantum_dobutsu/` — Board rules, independent verifier, tablebase/index readers, opening search, and proof verifiers.
 - `src/board.cpp` — Bitboard move generation, quantum constraint closure, and symmetry canonicalization.
-- `apps/` — CLI tools (`pair_table`, `prove_opening`, `verify_opening`, `export_capture_proof`, `verify_capture_proof`).
-- `tools/resolved/` — Tablebase builder and forward verifier for the fully observed endgame.
+- `apps/` — CLI tools (`pair_table`, `prove_opening`, `verify_opening`, `export_capture_proof`, `verify_capture_proof`, `pair_table_try`, `prove_try_opening`, `export_try_proof`, `verify_try_proof`).
+- `tools/resolved/` — Tablebase builders and forward verifier for the fully observed endgame (no-try and try-rule variants).
 - `tests/core_tests.cpp` — Rule agreement, bisimulation invariance, one-pair indexing, and move ordering tests.
-- `proofs/first-win.qproof` — Verified standalone first-player winning proof.
+- `proofs/` — Verified standalone first-player winning proofs (`first-win.qproof`, `try-certain-first-win.qproof`, `try-candidate-first-win.qproof`).
