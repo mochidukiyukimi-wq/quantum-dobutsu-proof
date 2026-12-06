@@ -14,7 +14,7 @@ All three variants are first-player wins opening with `B3→B2` (capturing the o
 
 Each ply is one half-move (one player's move). A position with an already-completed try win at turn start has distance 0, an immediate lion capture has distance 1, and a safe try move that survives the opponent's reply has distance 2. Thus both try-rule variants terminate in an even number of plies (30: First's 29th ply advances a certain lion to the farthest rank, and after Second's 30th ply it survives into First's turn).
 
-Lower bounds matching each upper bound (`36` plies blocked for no-try; `29` plies blocked for both certain-lion try and candidate-lion try) were proven by exact bounded search, and the 29-ply defender blocking strategy for certain-lion try (`184,061,098` defender replies, `233,019,216` visited states) was additionally exported and independently verified with `verify_lower_proof --explicit-assignments`.
+Lower bounds matching each upper bound (`36` plies blocked for no-try; `29` plies blocked for both certain-lion try and candidate-lion try) were proven by exact bounded search, and the 29-ply defender blocking strategy for certain-lion try (`184,061,098` defender replies, `233,019,216` visited states) was additionally exported and independently verified with `verify_lower_proof` (using `AssignmentVerifier`).
 
 SHA-256 checksums:
 - `proofs/first-win.qproof`: `61583793c89466c5bdb7a68d9b0cd0eaf1a0059f95ccaeb9acdb182a1dbdeda1`
@@ -69,9 +69,9 @@ To rebuild the exact-DTM $Q=0$ and $Q=2$ tablebases, verify exact ply bounds, an
 
 ```bash
 # 1. Build Q=0 index library and exact-DTM Q=0 tablebase (example: certain-lion try)
-python3 tools/resolved/build_tablebase.py "$REFERENCE" build/resolved --try
-./build/resolved_exact_dtm certain build/resolved/libresolved_index.so build/resolved/try-resolved-exact.tb 16 solve
-./build/resolved_exact_dtm certain build/resolved/libresolved_index.so build/resolved/try-resolved-exact.tb 16 verify
+python3 tools/resolved/build_try_tablebase.py "$REFERENCE" build/resolved
+./build/resolved_exact_dtm build/resolved/libresolved_index.so build/resolved/try-resolved-exact.tb 16 solve
+./build/resolved_exact_dtm build/resolved/libresolved_index.so build/resolved/try-resolved-exact.tb 16 verify
 
 # 2. Build and verify all six Q=2 exact-DTM tables
 for mask in 3 5 6 9 10 12; do
@@ -79,15 +79,15 @@ for mask in 3 5 6 9 10 12; do
     ./build/pair_table_dtm certain "$mask" build/resolved/libresolved_index.so build/resolved/try-resolved-exact.tb "build/resolved/pair-$mask-certain-dtm.tb" 16 verify
 done
 
-# 3. Prove exact lower and upper ply bounds
-./build/prove_exact_bounds certain lower 24 30 \
-    build/resolved/libresolved_index.so build/resolved/try-resolved-exact.tb 28 \
+# 3. Prove exact lower and upper ply bounds (START_H=24, END_H=30, BUDGET=0 unlimited)
+./build/prove_exact_bounds certain \
+    build/resolved/libresolved_index.so build/resolved/try-resolved-exact.tb 28 24 30 0 \
     3 build/resolved/pair-3-certain-dtm.tb 5 build/resolved/pair-5-certain-dtm.tb \
     6 build/resolved/pair-6-certain-dtm.tb 9 build/resolved/pair-9-certain-dtm.tb \
     10 build/resolved/pair-10-certain-dtm.tb 12 build/resolved/pair-12-certain-dtm.tb
 
 # 4. Export standalone optimal proof and verify independently
-./build/export_optimal_proof certain win 30 \
+./build/export_optimal_proof win certain 30 \
     build/resolved/libresolved_index.so build/resolved/try-resolved-exact.tb 28 \
     proofs/try-certain-first-win.qproof \
     3 build/resolved/pair-3-certain-dtm.tb 5 build/resolved/pair-5-certain-dtm.tb \
@@ -97,7 +97,7 @@ done
 ./build/verify_try_proof proofs/try-certain-first-win.qproof 24 --explicit-assignments
 ```
 
-Replace `certain` with `candidate` or `none` (using `--try` omitted for `none`) to reproduce the other two variants.
+Replace `certain` with `candidate` to reproduce the candidate-lion try variant (reusing `try-resolved-exact.tb` and masks `6, 10, 12`). For the no-try (`none`) variant, build the no-try index library with `tools/resolved/build_tablebase.py "$REFERENCE" build/resolved` and pass `none` to `pair_table_dtm`, `prove_exact_bounds`, and `export_optimal_proof`.
 
 ## Layout
 
