@@ -1,21 +1,25 @@
 # Quantum Dobutsu Shogi Proof
 
-Exact computer proofs that the initial position of Quantum Dobutsu Shogi (3×4 board, unlimited plies, draw on second repetition) is a **first-player win** across all three try-rule variants—**no try rule**, **certain-lion try**, and **candidate-lion try**. Implemented in C++20.
+Exact computer proofs that the initial position of Quantum Dobutsu Shogi (3×4 board, unlimited plies, draw on second repetition) is a **first-player win** across all three try-rule variants—**no try rule**, **certain-lion try**, and **candidate-lion try**—together with the **exact shortest forced-win ply counts (exact DTM)** from the initial position. Implemented in C++20.
 
 ## Results
 
-All three variants are first-player wins opening with `B3→B2` (capturing the opposing center piece), with zero cycles in every standalone proof:
+All three variants are first-player wins opening with `B3→B2` (capturing the opposing center piece). Each standalone proof has zero cycles, achieves the exact minimum forced-win ply count, and is verified independently against explicit 24-permutation quantum rules (`--explicit-assignments`):
 
-| Rule variant | Winner | Max plies | Non-terminal states | Checked edges | Capture / Try leaves | Standalone proof |
+| Rule variant | Winner | Exact shortest plies | Non-terminal states | Checked edges | Capture / Try leaves | Standalone proof |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| **No try** (capture only) | First (`B3→B2`) | 153 | 14,231,025 | 49,968,607 | 26,512,970 / 0 | [first-win.qproof](proofs/first-win.qproof) (8,946,571 B) |
-| **Certain-lion try** | First (`B3→B2`) | 182 | 8,127,391 | 31,680,142 | 13,461,212 / 5,231,780 | [try-certain-first-win.qproof](proofs/try-certain-first-win.qproof) (4,947,050 B) |
-| **Candidate-lion try** | First (`B3→B2`) | 182 | 7,927,301 | 30,829,877 | 12,861,250 / 5,304,637 | [try-candidate-first-win.qproof](proofs/try-candidate-first-win.qproof) (4,824,931 B) |
+| **No try** (capture only) | First (`B3→B2`) | **37** | 117,957 | 569,947 | 437,575 / 0 | [first-win.qproof](proofs/first-win.qproof) (61,839 B) |
+| **Certain-lion try** | First (`B3→B2`) | **30** | 65,826 | 347,636 | 207,897 / 67,247 | [try-certain-first-win.qproof](proofs/try-certain-first-win.qproof) (34,061 B) |
+| **Candidate-lion try** | First (`B3→B2`) | **30** | 64,566 | 341,232 | 196,651 / 73,333 | [try-candidate-first-win.qproof](proofs/try-candidate-first-win.qproof) (33,419 B) |
+
+Each ply is one half-move (one player's move). A position with an already-completed try win at turn start has distance 0, an immediate lion capture has distance 1, and a safe try move that survives the opponent's reply has distance 2. Thus both try-rule variants terminate in an even number of plies (30: First's 29th ply advances a certain lion to the farthest rank, and after Second's 30th ply it survives into First's turn).
+
+Lower bounds matching each upper bound (`36` plies blocked for no-try; `29` plies blocked for both certain-lion try and candidate-lion try) were proven by exact bounded search, and the 29-ply defender blocking strategy for certain-lion try (`184,061,098` defender replies, `233,019,216` visited states) was additionally exported and independently verified with `verify_lower_proof --explicit-assignments`.
 
 SHA-256 checksums:
-- `proofs/first-win.qproof`: `0c7fd06dc22760d2de5a1b336cf8ba3481faab60c5c79347883499cf695e96a1`
-- `proofs/try-certain-first-win.qproof`: `314306c293a01f09ab8def03bc352a229f165d6f499c0c0c8001a4d0b8afc163`
-- `proofs/try-candidate-first-win.qproof`: `068c8af9f2919a88d4bec4185fa039f1691ba43e94ef5686c87cccc6e694ccda`
+- `proofs/first-win.qproof`: `61583793c89466c5bdb7a68d9b0cd0eaf1a0059f95ccaeb9acdb182a1dbdeda1`
+- `proofs/try-certain-first-win.qproof`: `5859106b8a9ea11a414094407d83be3283e8268677491544bc2b99823ff7b6e5`
+- `proofs/try-candidate-first-win.qproof`: `a77215ea681a451006e539f3e73f3735150ead69cbfb683eb9bd94628dd93bff`
 
 ## Rules
 
@@ -34,16 +38,16 @@ These proofs assume the following 3×4 Quantum Dobutsu Shogi ruleset (applying [
 
 1. **Compact board & exact quantum rules** ([board.hpp](include/quantum_dobutsu/board.hpp), [board.cpp](src/board.cpp))
    A position occupies 16 bytes. Move generation uses bitmasks and table-driven bijection closure over each origin group's 4-piece candidate masks. Canonicalization folds turn orientation, horizontal reflection, and origin-independent animal blocks disconnected from the lion (`strategy_key`).
-2. **Retrograde endgame tablebases** ([resolved_tablebase.hpp](include/quantum_dobutsu/resolved_tablebase.hpp), [one_pair_index.hpp](include/quantum_dobutsu/one_pair_index.hpp), [pair_table.cpp](apps/pair_table.cpp))
-   Because candidate sets only shrink, the fully observed endgame (475,129,080 states) and three one-pair ambiguous endgames—lion/giraffe (685,751,616), lion/elephant (685,751,616), and giraffe/chick (512,348,640)—are solved exactly by retrograde analysis.
-3. **Bounded opening search** ([opening_search.hpp](include/quantum_dobutsu/opening_search.hpp), [prove_opening.cpp](apps/prove_opening.cpp))
-   An iterative-deepening AND/OR search with tactical move ordering (`6·capture + 2·promotion + 3·Δlion_candidates`) proves forced entry into the verified winning tablebases within **19 plies** from the initial position.
-4. **Standalone capture certificate** ([capture_proof.hpp](include/quantum_dobutsu/capture_proof.hpp), [verify_capture_proof.cpp](apps/verify_capture_proof.cpp))
-   The winning strategy is expanded all the way to forced lion captures so it can be verified without any endgame tablebase. An independent rule engine ([assignment_verifier.hpp](include/quantum_dobutsu/assignment_verifier.hpp)) enumerating all 24 explicit permutations per origin group cross-checks the proof.
+2. **Exact-DTM retrograde endgame tablebases** ([resolved_exact_dtm.cpp](apps/resolved_exact_dtm.cpp), [pair_table_dtm.cpp](apps/pair_table_dtm.cpp), [exact_dtm.hpp](include/quantum_dobutsu/exact_dtm.hpp))
+   Because candidate sets only shrink, ambiguity $Q(s) = \sum_{i=1}^8 (|C_i(s)| - 1)$ is monotonically non-increasing. The fully resolved layer ($Q=0$, ~249M reachable try-rule / ~475M no-try states) and all six one-pair ambiguous tables ($Q=2$, masks `3, 5, 6, 9, 10, 12`, ~3.71B states total) are solved directly in exact plies (`int16_t` per state, ~7.6 GB total) via a lock-free single-pass forward wavefront solver, and independently checked for zero Bellman-equation violations.
+3. **Exact bounded AND/OR search** ([exact_dtm.hpp](include/quantum_dobutsu/exact_dtm.hpp), [prove_exact_bounds.cpp](apps/prove_exact_bounds.cpp))
+   Iterative-deepening bounded AND/OR search from the initial position ($Q=24$) into the $Q \le 2$ exact-DTM tables using an $O(1)$ pair-mask dispatcher, 2-way transposition table with 1-byte best-move hints, and lazy move ordering. Proves both the exact shortest winning horizon $H = N$ and that $H = N - 1$ is blocked.
+4. **Standalone optimal certificates & independent verification** ([capture_proof.hpp](include/quantum_dobutsu/capture_proof.hpp), [lower_proof.hpp](include/quantum_dobutsu/lower_proof.hpp), [export_optimal_proof.cpp](apps/export_optimal_proof.cpp), [assignment_verifier.hpp](include/quantum_dobutsu/assignment_verifier.hpp))
+   Each winning strategy is expanded all the way to forced lion captures or try wins so it can be verified without any endgame tablebase. An independent rule engine (`AssignmentVerifier`) enumerating all 24 explicit permutations per origin group cross-checks both upper-bound winning proofs (`verify_capture_proof`, `verify_try_proof`) and lower-bound blocking proofs (`verify_lower_proof`).
 
 ## Build & Verify
 
-Requires CMake 3.20+ and a C++20 compiler (Linux/WSL recommended for full tablebase tools; `verify_capture_proof` and `core_tests` are portable).
+Requires CMake 3.20+ and a C++20 compiler (Linux/WSL recommended for full tablebase tools; `verify_capture_proof`, `verify_try_proof`, `verify_lower_proof`, and `core_tests` are portable).
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -51,46 +55,55 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-Verify the standalone proofs directly (no tablebase required):
+Verify all three standalone optimal proofs directly (no tablebase required, < 1 second each on a single core):
 
 ```bash
-./build/verify_capture_proof proofs/first-win.qproof 24
 ./build/verify_capture_proof proofs/first-win.qproof 24 --explicit-assignments
-
-./build/verify_try_proof proofs/try-certain-first-win.qproof 24
-./build/verify_try_proof proofs/try-candidate-first-win.qproof 24
+./build/verify_try_proof proofs/try-certain-first-win.qproof 24 --explicit-assignments
+./build/verify_try_proof proofs/try-candidate-first-win.qproof 24 --explicit-assignments
 ```
 
 ## Full Reproduction
 
-To rebuild the fully observed tablebase, one-pair tables, opening certificate, and standalone proof from scratch (using pinned `clausecker/dobutsu` revision `dfcf133355c80ccc85ae61b9c8ed864b316ac809`):
+To rebuild the exact-DTM $Q=0$ and $Q=2$ tablebases, verify exact ply bounds, and export a standalone optimal proof from scratch (using pinned `clausecker/dobutsu` revision `dfcf133355c80ccc85ae61b9c8ed864b316ac809` for the $Q=0$ index library):
 
 ```bash
-python3 tools/resolved/build_tablebase.py "$REFERENCE" build/resolved
-build/resolved/generate-resolved -j 4 build/resolved/capture-only.tb
-build/resolved/verify-resolved build/resolved/libresolved_index.so build/resolved/capture-only.tb 4 1
+# 1. Build Q=0 index library and exact-DTM Q=0 tablebase (example: certain-lion try)
+python3 tools/resolved/build_tablebase.py "$REFERENCE" build/resolved --try
+./build/resolved_exact_dtm certain build/resolved/libresolved_index.so build/resolved/try-resolved-exact.tb 16 solve
+./build/resolved_exact_dtm certain build/resolved/libresolved_index.so build/resolved/try-resolved-exact.tb 16 verify
 
-for mask in 3 5 10; do
-    ./build/pair_table "$mask" build/resolved/libresolved_index.so build/resolved/capture-only.tb "build/resolved/pair-$mask.tb" 6 solve
-    ./build/pair_table "$mask" build/resolved/libresolved_index.so build/resolved/capture-only.tb "build/resolved/pair-$mask.tb" 6 verify
+# 2. Build and verify all six Q=2 exact-DTM tables
+for mask in 3 5 6 9 10 12; do
+    ./build/pair_table_dtm certain "$mask" build/resolved/libresolved_index.so build/resolved/try-resolved-exact.tb "build/resolved/pair-$mask-certain-dtm.tb" 16 solve
+    ./build/pair_table_dtm certain "$mask" build/resolved/libresolved_index.so build/resolved/try-resolved-exact.tb "build/resolved/pair-$mask-certain-dtm.tb" 16 verify
 done
 
-./build/prove_opening first win \
-    build/resolved/libresolved_index.so build/resolved/capture-only.tb \
-    build/first-win.policy 22 24 \
-    3 build/resolved/pair-3.tb 5 build/resolved/pair-5.tb 10 build/resolved/pair-10.tb
+# 3. Prove exact lower and upper ply bounds
+./build/prove_exact_bounds certain lower 24 30 \
+    build/resolved/libresolved_index.so build/resolved/try-resolved-exact.tb 28 \
+    3 build/resolved/pair-3-certain-dtm.tb 5 build/resolved/pair-5-certain-dtm.tb \
+    6 build/resolved/pair-6-certain-dtm.tb 9 build/resolved/pair-9-certain-dtm.tb \
+    10 build/resolved/pair-10-certain-dtm.tb 12 build/resolved/pair-12-certain-dtm.tb
 
-./build/export_capture_proof build/first-win.policy \
-    build/resolved/libresolved_index.so build/resolved/capture-only.tb \
-    proofs/first-win.qproof 24 \
-    3 build/resolved/pair-3.tb 5 build/resolved/pair-5.tb 10 build/resolved/pair-10.tb --compact
+# 4. Export standalone optimal proof and verify independently
+./build/export_optimal_proof certain win 30 \
+    build/resolved/libresolved_index.so build/resolved/try-resolved-exact.tb 28 \
+    proofs/try-certain-first-win.qproof \
+    3 build/resolved/pair-3-certain-dtm.tb 5 build/resolved/pair-5-certain-dtm.tb \
+    6 build/resolved/pair-6-certain-dtm.tb 9 build/resolved/pair-9-certain-dtm.tb \
+    10 build/resolved/pair-10-certain-dtm.tb 12 build/resolved/pair-12-certain-dtm.tb
+
+./build/verify_try_proof proofs/try-certain-first-win.qproof 24 --explicit-assignments
 ```
+
+Replace `certain` with `candidate` or `none` (using `--try` omitted for `none`) to reproduce the other two variants.
 
 ## Layout
 
-- `include/quantum_dobutsu/` — Board rules, independent verifier, tablebase/index readers, opening search, and proof verifiers.
+- `include/quantum_dobutsu/` — Board rules, independent verifier, tablebase/index readers, WDL opening search, exact-DTM search (`exact_dtm.hpp`), and upper/lower proof verifiers (`capture_proof.hpp`, `lower_proof.hpp`).
 - `src/board.cpp` — Bitboard move generation, quantum constraint closure, and symmetry canonicalization.
-- `apps/` — CLI tools (`pair_table`, `prove_opening`, `verify_opening`, `export_capture_proof`, `verify_capture_proof`, `pair_table_try`, `prove_try_opening`, `export_try_proof`, `verify_try_proof`).
-- `tools/resolved/` — Tablebase builders and forward verifier for the fully observed endgame (no-try and try-rule variants).
+- `apps/` — CLI tools for exact-DTM tablebases (`resolved_exact_dtm`, `pair_table_dtm`), exact bound proofs and exports (`prove_exact_bounds`, `export_optimal_proof`), WDL proofs (`pair_table`, `prove_opening`, `export_capture_proof`, `pair_table_try`, `prove_try_opening`, `export_try_proof`), and standalone verifiers (`verify_capture_proof`, `verify_try_proof`, `verify_lower_proof`).
+- `tools/resolved/` — Reference index library and fully observed tablebase builders.
 - `tests/core_tests.cpp` — Rule agreement, bisimulation invariance, one-pair indexing, and move ordering tests.
-- `proofs/` — Verified standalone first-player winning proofs (`first-win.qproof`, `try-certain-first-win.qproof`, `try-candidate-first-win.qproof`).
+- `proofs/` — Verified standalone optimal first-player winning proofs (`first-win.qproof`, `try-certain-first-win.qproof`, `try-candidate-first-win.qproof`).

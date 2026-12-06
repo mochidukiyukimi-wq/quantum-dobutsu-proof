@@ -19,19 +19,29 @@ else()
     endif()
 endif()
 
-add_executable(verify_capture_proof apps/verify_capture_proof.cpp)
-target_link_libraries(verify_capture_proof PRIVATE quantum_core)
-
-add_executable(verify_try_proof apps/verify_try_proof.cpp)
-target_link_libraries(verify_try_proof PRIVATE quantum_core)
-if(NOT MSVC)
-    target_compile_options(verify_try_proof PRIVATE -Wall -Wextra -Wpedantic)
-endif()
+foreach(verifier IN ITEMS verify_capture_proof verify_try_proof verify_lower_proof)
+    add_executable(${verifier} apps/${verifier}.cpp)
+    target_link_libraries(${verifier} PRIVATE quantum_core)
+    if(NOT MSVC)
+        target_compile_options(${verifier} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endforeach()
 
 if(UNIX)
     find_package(Threads REQUIRED)
 
-    foreach(target IN ITEMS pair_table prove_opening verify_opening export_capture_proof pair_table_try prove_try_opening export_try_proof)
+    foreach(target IN ITEMS
+        pair_table
+        prove_opening
+        verify_opening
+        export_capture_proof
+        pair_table_try
+        prove_try_opening
+        export_try_proof
+        resolved_exact_dtm
+        pair_table_dtm
+        prove_exact_bounds
+        export_optimal_proof)
         add_executable(${target} apps/${target}.cpp)
         target_link_libraries(${target} PRIVATE quantum_core Threads::Threads ${CMAKE_DL_LIBS})
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
