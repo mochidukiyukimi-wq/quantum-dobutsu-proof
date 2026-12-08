@@ -29,8 +29,6 @@ namespace quantum {
 //   +32766 : side to move already won by try at start of turn (0 plies)
 //   +d     : side to move wins in exact d plies (d >= 1)
 //   -d     : side to move loses in exact d plies (d >= 1)
-inline constexpr std::int16_t kDtmUnknown = -32768;
-inline constexpr std::int16_t kDtmTryNow = 32766;
 inline constexpr std::uint8_t kUnboundedPlies = 255;
 inline constexpr std::uint8_t kNoBestMove = 255;
 

@@ -12,6 +12,7 @@
 namespace quantum {
 
 inline constexpr auto kTryLowerHeader = "QDO_CERTAIN_LOWER_1";
+inline constexpr auto kLowerHeader = "QDO_LOWER_2";
 
 struct LowerKeyHash {
     std::size_t operator()(PositionKey key) const noexcept {

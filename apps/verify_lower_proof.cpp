@@ -19,8 +19,23 @@ int main(int argc, char** argv) try {
     std::getline(input, header);
     std::istringstream fields(header);
     std::string magic;
+    TryRule rule = TryRule::CertainLion;
     unsigned plies = 0;
-    if (!(fields >> magic >> plies) || magic != kTryLowerHeader || plies > 200) {
+    if (!(fields >> magic)) {
+        throw std::runtime_error("Invalid refutation header");
+    }
+    if (magic == kLowerHeader) {
+        std::string rule_name;
+        if (!(fields >> rule_name >> plies) || plies > 200) {
+            throw std::runtime_error("Invalid refutation header");
+        }
+        rule = parse_try_rule(rule_name);
+    } else if (magic == kTryLowerHeader) {
+        if (!(fields >> plies) || plies > 200) {
+            throw std::runtime_error("Invalid refutation header");
+        }
+        rule = TryRule::CertainLion;
+    } else {
         throw std::runtime_error("Invalid refutation header");
     }
 
@@ -36,13 +51,13 @@ int main(int argc, char** argv) try {
         return static_cast<std::size_t>(choice);
     };
 
-    check_lower_strategy(
-        initial_position(), plies, TryRule::CertainLion, rules, verified, replies, read_reply);
+    check_lower_strategy(initial_position(), plies, rule, rules, verified, replies, read_reply);
     if (input.peek() != EOF) {
         throw std::runtime_error("Unconsumed defender replies");
     }
 
-    std::cout << "VERIFIED first_win_blocked_through=" << plies << " lower_bound=" << (plies + 1)
+    std::cout << "VERIFIED rule=" << try_rule_name(rule)
+              << " first_win_blocked_through=" << plies << " lower_bound=" << (plies + 1)
               << " defender_replies=" << replies << " states=" << verified.size()
               << " rules=explicit_assignments\n";
     return 0;

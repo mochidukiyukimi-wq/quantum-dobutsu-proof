@@ -74,6 +74,30 @@ inline bool safe_for_try_table(const Position& pos) {
     return true;
 }
 
+inline constexpr std::int16_t kDtmUnknown = -32768;
+inline constexpr std::int16_t kDtmTryNow = 32766;
+
+template <class LookupFn>
+inline int resolved_child_exact_dtm(const Position& child,
+                                    TryRule rule,
+                                    LookupFn&& lookup_table_dtm,
+                                    bool treat_unknown_as_draw) {
+    if (rule != TryRule::None && side_on_try_rank(child, side_to_move(child), rule)) {
+        return kDtmTryNow;
+    }
+    if (has_winning_capture(child)) {
+        return 1;
+    }
+    const bool in_table =
+        (rule == TryRule::None) ? ResolvedTablebase::eligible(child) : safe_for_try_table(child);
+    if (in_table) {
+        const int v = lookup_table_dtm(child);
+        return (treat_unknown_as_draw && v == kDtmUnknown) ? 0 : v;
+    }
+    Successor replies[kMaxSuccessors];
+    return generate_successors(child, replies) == 0 ? 0 : -1;
+}
+
 template <class ChooseMoveFn>
 unsigned check_try_strategy(const Position& position,
                             bool is_claimant_turn,

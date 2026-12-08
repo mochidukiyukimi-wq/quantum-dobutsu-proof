@@ -103,25 +103,21 @@ int lookup_offset(const ResolvedIndexApi& api, const Position& position) {
 }
 
 int child_exact_dtm(const Position& child,
+                    TryRule rule,
                     const ResolvedIndexApi& api,
                     const std::int16_t* table,
                     bool treat_unknown_as_draw) {
-    if (side_on_try_rank(child, side_to_move(child), TryRule::CertainLion)) {
-        return kDtmTryNow;
-    }
-    if (has_winning_capture(child)) {
-        return 1;
-    }
-    if (safe_for_try_table(child)) {
-        const int off = lookup_offset(api, child);
-        if (off < 0) {
-            return 1;
-        }
-        const int v = __atomic_load_n(table + static_cast<std::size_t>(off), __ATOMIC_RELAXED);
-        return (treat_unknown_as_draw && v == kDtmUnknown) ? 0 : v;
-    }
-    Successor replies[kMaxSuccessors];
-    return generate_successors(child, replies) == 0 ? 0 : -1;
+    return resolved_child_exact_dtm(
+        child,
+        rule,
+        [&](const Position& pos) -> int {
+            const int off = lookup_offset(api, pos);
+            if (off < 0) {
+                return 1;
+            }
+            return __atomic_load_n(table + static_cast<std::size_t>(off), __ATOMIC_RELAXED);
+        },
+        treat_unknown_as_draw);
 }
 
 struct TaskChunk {
@@ -136,23 +132,31 @@ struct TaskChunk {
 int main(int argc, char** argv) try {
     using namespace quantum;
 
-    if (argc != 5) {
-        std::cerr << "Usage: resolved_exact_dtm INDEX_SO OUTPUT_TB THREADS solve|verify\n";
+    if (argc != 6) {
+        std::cerr << "Usage: resolved_exact_dtm none|certain|candidate INDEX_SO OUTPUT_TB THREADS "
+                     "solve|verify\n";
         return 2;
     }
-    const unsigned threads = static_cast<unsigned>(std::stoul(argv[3]));
-    const std::string action = argv[4];
+    const TryRule rule = parse_try_rule(argv[1]);
+    const unsigned threads = static_cast<unsigned>(std::stoul(argv[4]));
+    const std::string action = argv[5];
     if (threads == 0 || (action != "solve" && action != "verify")) {
         throw std::runtime_error("Invalid threads or action");
     }
 
     initialize_tables();
-    ResolvedIndexApi api(argv[1]);
+    ResolvedIndexApi api(argv[2]);
     const std::size_t total_entries = api.entries();
+    if (rule == TryRule::None && total_entries == 255280704ULL) {
+        throw std::runtime_error("Try-rule index library passed with rule=none");
+    }
+    if (rule != TryRule::None && total_entries == 475129080ULL) {
+        throw std::runtime_error("No-try index library passed with try rule");
+    }
     const std::size_t bytes = total_entries * sizeof(std::int16_t);
     const bool verify = (action == "verify");
 
-    const int fd = open(argv[2], verify ? O_RDONLY : (O_RDWR | O_CREAT | O_TRUNC), 0644);
+    const int fd = open(argv[3], verify ? O_RDONLY : (O_RDWR | O_CREAT | O_TRUNC), 0644);
     if (fd < 0) {
         throw std::runtime_error("Cannot open resolved exact table");
     }
@@ -225,7 +229,7 @@ int main(int argc, char** argv) try {
                                     shortest_win = 1;
                                     break;
                                 }
-                                const int cd = child_exact_dtm(moves[i].position, api, table, true);
+                                const int cd = child_exact_dtm(moves[i].position, rule, api, table, true);
                                 if (cd < 0) {
                                     const int w = 1 - cd;
                                     if (shortest_win == 0 || w < shortest_win) shortest_win = w;
@@ -297,11 +301,11 @@ int main(int argc, char** argv) try {
                         if (count == 0) {
                             table[off] = 0;
                             ++l0;
-                        } else {
+                        } else if (rule != TryRule::None) {
                             for (std::size_t i = 0; i < count; ++i) {
                                 const auto& child = moves[i].position;
                                 if (!safe_for_try_table(child) &&
-                                    !side_on_try_rank(child, side_to_move(child), TryRule::CertainLion) &&
+                                    !side_on_try_rank(child, side_to_move(child), rule) &&
                                     !has_winning_capture(child)) {
                                     Successor replies[kMaxSuccessors];
                                     if (generate_successors(child, replies) > 0) {
@@ -353,7 +357,7 @@ int main(int argc, char** argv) try {
                     bool found_win = false;
                     bool all_win = (count > 0);
                     for (std::size_t i = 0; i < count; ++i) {
-                        const int cd = child_exact_dtm(moves[i].position, api, table, false);
+                        const int cd = child_exact_dtm(moves[i].position, rule, api, table, false);
                         if (d >= 3 && cd == -(d - 1)) {
                             found_win = true;
                             break;

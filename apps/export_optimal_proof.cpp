@@ -112,7 +112,7 @@ int main(int argc, char** argv) try {
         partial += ".partial";
         std::ofstream proof(partial, std::ios::binary);
         proof.exceptions(std::ios::badbit | std::ios::failbit);
-        proof << kTryLowerHeader << ' ' << plies << '\n';
+        proof << kLowerHeader << ' ' << try_rule_name(rule) << ' ' << plies << '\n';
 
         std::uint64_t replies = 0;
         auto choose_reply = [&](const Position& position,
